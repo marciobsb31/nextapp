@@ -480,6 +480,41 @@ class ApiPdv {
     return resposta.data ?? {};
   }
 
+  /// Situação do rosto do morador: se já abre a porta, quando consentiu e se a foto
+  /// do cadastro existe. O template é gerado no servidor; a foto não é copiada.
+  Future<Map<String, dynamic>> estadoBiometria(Sessao sessao) async {
+    final resposta = await _enviar(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/app/smart-access/biometria',
+        options: Options(headers: EscopoRequisicao.cabecalhos(sessao)),
+      ),
+    );
+    return resposta.data ?? {};
+  }
+
+  /// Cadastra o rosto para a abertura facial. O consentimento vai explícito,
+  /// separado do aceite geral dos termos.
+  Future<Map<String, dynamic>> cadastrarBiometria(Sessao sessao) async {
+    final resposta = await _enviar(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/app/smart-access/biometria',
+        data: const {'consentimento': true},
+        options: Options(headers: EscopoRequisicao.cabecalhos(sessao)),
+      ),
+    );
+    return resposta.data ?? {};
+  }
+
+  /// Exclusão a pedido do morador: o rosto deixa de abrir a porta e o cadastro continua.
+  Future<void> removerBiometria(Sessao sessao) async {
+    await _enviar(
+      () => _dio.delete<Map<String, dynamic>>(
+        '/api/app/smart-access/biometria',
+        options: Options(headers: EscopoRequisicao.cabecalhos(sessao)),
+      ),
+    );
+  }
+
   /// Paleta de cores que a loja escolheu no painel.
   Future<Map<String, dynamic>> aparencia(Sessao sessao, int lojaId) async {
     final resposta = await _enviar(

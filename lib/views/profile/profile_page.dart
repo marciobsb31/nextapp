@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../controllers/auth_controller.dart';
+import '../../core/rede/api.dart';
 import '../../core/rede/falha_api.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/animated_bell_notification.dart';
@@ -32,6 +33,84 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
+  final ApiPdv _api = ApiPdv.padrao();
+
+  /// Estado do rosto vindo do servidor: `cadastrado`, `temFoto`, `consentimentoEm`.
+  Map<String, dynamic>? _biometria;
+  bool _carregandoBiometria = false;
+  bool _salvandoBiometria = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _carregarBiometria();
+  }
+
+  bool get _rostoCadastrado => _biometria?['cadastrado'] == true;
+  bool get _temFoto => _biometria?['temFoto'] == true;
+
+  Future<void> _carregarBiometria() async {
+    final sessao = widget.authController.sessaoAtual;
+    if (sessao == null || !sessao.cliente) return;
+    setState(() => _carregandoBiometria = true);
+    try {
+      final resposta = await _api.estadoBiometria(sessao);
+      if (!mounted) return;
+      setState(() => _biometria = resposta);
+    } catch (_) {
+      // Sem resposta, o cartão avisa que não deu para consultar e o resto do perfil segue.
+    } finally {
+      if (mounted) setState(() => _carregandoBiometria = false);
+    }
+  }
+
+  Future<void> _pedirConsentimentoRosto() async {
+    final aceitou = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _DialogoConsentimentoRosto(),
+    );
+    if (aceitou != true || !mounted) return;
+    await _cadastrarRosto();
+  }
+
+  Future<void> _cadastrarRosto() async {
+    final sessao = widget.authController.sessaoAtual;
+    if (sessao == null) return;
+    setState(() => _salvandoBiometria = true);
+    try {
+      final resposta = await _api.cadastrarBiometria(sessao);
+      if (!mounted) return;
+      setState(() => _biometria = resposta);
+      _avisar('Rosto cadastrado. Agora a porta abre olhando para o leitor.');
+    } catch (erro) {
+      if (!mounted) return;
+      _avisar(falhaDe(erro).mensagem);
+    } finally {
+      if (mounted) setState(() => _salvandoBiometria = false);
+    }
+  }
+
+  Future<void> _removerRosto() async {
+    final sessao = widget.authController.sessaoAtual;
+    if (sessao == null) return;
+    setState(() => _salvandoBiometria = true);
+    try {
+      await _api.removerBiometria(sessao);
+      if (!mounted) return;
+      _avisar('Rosto removido. Seu cadastro continua valendo.');
+      await _carregarBiometria();
+    } catch (erro) {
+      if (!mounted) return;
+      _avisar(falhaDe(erro).mensagem);
+    } finally {
+      if (mounted) setState(() => _salvandoBiometria = false);
+    }
+  }
+
+  void _avisar(String mensagem) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mensagem)));
+  }
+
   Widget _buildAvatarImage(String url, {double size = 90}) {
     if (url.isEmpty) return AvatarIniciais(iniciais: widget.authController.iniciais, tamanho: size);
     if (url.startsWith('data:image')) {
@@ -728,16 +807,75 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                       const SizedBox(height: 4),
 
-                      // Item 1: Smart Access Biométrico (Sem botão liga/desliga)
+                      // Item 1: rosto do morador, com o estado real vindo do servidor
                       _buildStatusRow(
                         title: 'Smart Access Biométrico',
-                        subtitle:
-                            'Autenticação por FaceID e Biometria habilitada',
-                        status: 'Ativo',
-                        statusColor: AppColors.successGreen,
+                        subtitle: _carregandoBiometria
+                            ? 'Consultando o servidor...'
+                            : _biometria == null
+                                ? 'Não deu para consultar a abertura facial agora'
+                                : _rostoCadastrado
+                                    ? 'Seu rosto abre as portas do condomínio'
+                                    : _temFoto
+                                        ? 'Cadastre o rosto para abrir a porta sem o celular'
+                                        : 'Envie uma foto no perfil para usar o rosto',
+                        status: _carregandoBiometria
+                            ? '...'
+                            : _rostoCadastrado
+                                ? 'Ativo'
+                                : 'Inativo',
+                        statusColor:
+                            _rostoCadastrado ? AppColors.successGreen : Colors.grey,
                         icon: LucideIcons.fingerprint,
                         isDark: isDark,
                       ),
+                      if (widget.authController.sessaoAtual?.cliente == true &&
+                          !_carregandoBiometria &&
+                          _biometria != null) ...[
+                        if (_rostoCadastrado)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: _salvandoBiometria ? null : _removerRosto,
+                              icon: Icon(
+                                LucideIcons.trash2,
+                                size: 16,
+                                color: Colors.red.shade400,
+                              ),
+                              label: Text(
+                                'Excluir meu rosto',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.red.shade400,
+                                ),
+                              ),
+                            ),
+                          )
+                        else if (_temFoto)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed:
+                                  _salvandoBiometria ? null : _pedirConsentimentoRosto,
+                              icon: Icon(
+                                LucideIcons.fingerprint,
+                                size: 16,
+                                color: AppColors.primaryOrange,
+                              ),
+                              label: Text(
+                                _salvandoBiometria
+                                    ? 'Cadastrando...'
+                                    : 'Cadastrar meu rosto',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.primaryOrange,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                       Divider(
                         color: isDark
                             ? AppColors.borderDark
@@ -1032,6 +1170,75 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Consentimento do rosto: dado sensível, com aceite próprio e a opção de excluir depois.
+class _DialogoConsentimentoRosto extends StatefulWidget {
+  const _DialogoConsentimentoRosto();
+
+  @override
+  State<_DialogoConsentimentoRosto> createState() => _DialogoConsentimentoRostoState();
+}
+
+class _DialogoConsentimentoRostoState extends State<_DialogoConsentimentoRosto> {
+  bool _aceitou = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(
+        'Consentimento para usar seu rosto',
+        style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Para abrir a porta pelo reconhecimento facial, guardamos apenas um código '
+              'matemático calculado a partir da sua foto de cadastro. A foto em si não é '
+              'copiada nem enviada a outro lugar.',
+              style: GoogleFonts.poppins(fontSize: 12.5, height: 1.45),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Esse código é um dado pessoal sensível. Você pode excluí-lo quando quiser, '
+              'no seu perfil, e continuar entrando pelo aplicativo ou pelo QR Code.',
+              style: GoogleFonts.poppins(fontSize: 12.5, height: 1.45),
+            ),
+            const SizedBox(height: 4),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _aceitou,
+              controlAffinity: ListTileControlAffinity.leading,
+              activeColor: AppColors.primaryOrange,
+              onChanged: (valor) => setState(() => _aceitou = valor == true),
+              title: Text(
+                'Autorizo o uso do meu rosto para abrir as portas do condomínio.',
+                style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text('Agora não', style: GoogleFonts.poppins(fontSize: 12.5)),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.primaryOrange),
+          onPressed: _aceitou ? () => Navigator.of(context).pop(true) : null,
+          child: Text(
+            'Autorizar e cadastrar',
+            style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
     );
   }
 }
